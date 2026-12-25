@@ -109,9 +109,15 @@ def _format_spotify_track(
 
 
 class SpotifyService:
-    def __init__(self, db: Database, settings: Optional[Settings] = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        settings: Optional[Settings] = None,
+        user_id: Optional[str] = None,
+    ) -> None:
         self.db = db
         self.settings = settings or get_settings()
+        self.user_id = user_id
 
     def _basic_auth_header(self) -> str:
         raw = f"{self.settings.spotify_client_id}:{self.settings.spotify_client_secret}".encode("utf-8")
@@ -182,6 +188,7 @@ class SpotifyService:
 
         # Récupération du profil utilisateur
         profile = await self._fetch_me(access_token)
+        profile_user_id = (profile.get("id") or "").strip()
         images = profile.get("images") or []
         avatar_url = images[0]["url"] if images else ""
 
@@ -190,11 +197,15 @@ class SpotifyService:
             refresh_token=refresh_token,
             expires_at=expires_at,
             scope=scope,
-            user_id=profile.get("id", ""),
-            display_name=profile.get("display_name") or profile.get("id", "Utilisateur Spotify"),
+            user_id=profile_user_id,
+            display_name=profile.get("display_name") or profile_user_id or "Utilisateur Spotify",
             avatar_url=avatar_url,
             product=profile.get("product", ""),
         )
+        if profile_user_id:
+            self.user_id = profile_user_id
+            # Rattache les listes CSV éventuellement importées avant la connexion
+            self.db.claim_unowned_data(profile_user_id)
         return self.get_connection_status()
 
     async def _fetch_me(self, access_token: str) -> dict[str, Any]:
@@ -210,9 +221,12 @@ class SpotifyService:
     async def refresh_access_token(self) -> str:
         """Rafraîchit automatiquement le token Spotify expiré via le refresh_token."""
         self.ensure_configured()
-        auth = self.db.get_spotify_auth()
+        auth = self.db.get_spotify_auth(user_id=self.user_id)
         if not auth or not auth.get("refresh_token"):
-            self.db.clear_spotify_auth()
+            if self.user_id:
+                self.db.clear_spotify_auth(user_id=self.user_id)
+            else:
+                self.db.clear_spotify_auth()
             raise SpotifyServiceError(
                 "Session Spotify expirée et aucun refresh token disponible. Veuillez vous reconnecter à Spotify.",
                 status_code=401,
@@ -234,7 +248,10 @@ class SpotifyService:
 
         if resp.status_code != 200:
             if resp.status_code in (400, 401):
-                self.db.clear_spotify_auth()
+                if self.user_id:
+                    self.db.clear_spotify_auth(user_id=self.user_id)
+                else:
+                    self.db.clear_spotify_auth()
                 raise SpotifyServiceError(
                     "Votre autorisation Spotify a expiré ou a été révoquée. Veuillez vous reconnecter.",
                     status_code=401,
@@ -257,11 +274,12 @@ class SpotifyService:
             refresh_token=new_refresh,
             expires_at=expires_at,
             scope=scope,
+            user_id=self.user_id or auth.get("user_id", ""),
         )
         return new_access
 
     async def get_valid_access_token(self) -> str:
-        auth = self.db.get_spotify_auth()
+        auth = self.db.get_spotify_auth(user_id=self.user_id)
         if not auth:
             raise SpotifyServiceError(
                 "Aucun compte Spotify connecté. Cliquez sur « Connecter Spotify » pour créer des playlists.",
@@ -274,7 +292,7 @@ class SpotifyService:
         return str(auth["access_token"])
 
     def get_connection_status(self) -> dict[str, Any]:
-        auth = self.db.get_spotify_auth()
+        auth = self.db.get_spotify_auth(user_id=self.user_id)
         if not auth:
             return {
                 "configured": self.settings.is_spotify_configured,
@@ -481,7 +499,7 @@ class SpotifyService:
         # Endpoint moderne 2026 : POST /v1/me/playlists
         resp = await self._api_request("POST", "/me/playlists", json_body=payload)
         if resp.status_code == 404:
-            auth = self.db.get_spotify_auth() or {}
+            auth = self.db.get_spotify_auth(user_id=self.user_id) or {}
             user_id = auth.get("user_id")
             if user_id:
                 resp = await self._api_request(

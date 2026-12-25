@@ -15,6 +15,7 @@ from app.routers import auth, library, playlists
 from app.services.csv_service import CsvFormatError
 from app.services.gemini_service import GeminiServiceError
 from app.services.spotify_service import SpotifyService, SpotifyServiceError
+from app.session import get_request_user_id
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -69,8 +70,11 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     async def config_status(request: Request) -> dict:
         settings = get_settings()
         db: Database = request.app.state.db
-        spotify_status = SpotifyService(db, settings).get_connection_status()
-        meta = db.get_library_meta()
+        uid = get_request_user_id(request)
+        spotify_status = SpotifyService(
+            db, settings, user_id=uid or "__anonymous__"
+        ).get_connection_status()
+        meta = db.get_library_meta(user_id=uid or "")
         return {
             "gemini_configured": settings.is_gemini_configured,
             "gemini_model": settings.gemini_model,

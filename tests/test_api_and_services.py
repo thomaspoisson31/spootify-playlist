@@ -102,7 +102,9 @@ def test_end_to_end_api_flow_with_mocked_gemini_and_spotify(tmp_path, monkeypatc
     assert imp.json()["has_library"] is True
     assert imp.json()["stats"]["total_tracks"] >= 20
 
-    # 3) Simule un compte Spotify connecté en base
+    # 3) Simule un compte Spotify connecté en base + cookie de session
+    from app.session import SESSION_COOKIE_NAME, sign_user_id
+
     app.state.db.save_spotify_auth(
         access_token="fake_access_token",
         refresh_token="fake_refresh_token",
@@ -111,6 +113,8 @@ def test_end_to_end_api_flow_with_mocked_gemini_and_spotify(tmp_path, monkeypatc
         user_id="user_123",
         display_name="Thomas Test",
     )
+    app.state.db.claim_unowned_data("user_123")
+    client.cookies.set(SESSION_COOKIE_NAME, sign_user_id("user_123"))
 
     # 4) Mock Gemini generate + refine et Spotify resolve/create/sync
     def fake_generate(self, **kwargs):
@@ -260,6 +264,7 @@ def test_spotify_auto_refresh_on_expired_token(tmp_path, monkeypatch):
 
 def test_multi_lists_toggle_and_spotify_playlist_import_for_ai(tmp_path, monkeypatch):
     from app.services.csv_service import build_library_context_for_prompt
+    from app.session import SESSION_COOKIE_NAME, sign_user_id
 
     app = create_app(db_path=tmp_path / "multi.db")
     client = TestClient(app)
@@ -272,6 +277,7 @@ def test_multi_lists_toggle_and_spotify_playlist_import_for_ai(tmp_path, monkeyp
         user_id="u1",
         display_name="Thomas",
     )
+    client.cookies.set(SESSION_COOKIE_NAME, sign_user_id("u1"))
 
     # 1) Import 2 listes CSV distinctes
     csv_rock = (
@@ -440,5 +446,86 @@ def test_multi_lists_toggle_and_spotify_playlist_import_for_ai(tmp_path, monkeyp
     assert "Radiohead" not in passed_artists
     assert {"Daft Punk", "Justice", "Parcels", "Khruangbin"} <= passed_artists
     assert electro_id is not None
+
+
+def test_multi_device_same_profile_and_user_isolation(tmp_path):
+    """Deux appareils connectés au même profil Spotify partagent listes et playlists, isolées d'un autre profil."""
+    from app.session import SESSION_COOKIE_NAME, sign_user_id
+
+    app = create_app(db_path=tmp_path / "shared.db")
+
+    # Prépare deux comptes Spotify distincts
+    app.state.db.save_spotify_auth(
+        access_token="tok_thomas",
+        refresh_token="ref_thomas",
+        expires_at=time.time() + 3600,
+        scope="playlist-modify-private playlist-modify-public playlist-read-private",
+        user_id="thomas",
+        display_name="Thomas",
+    )
+    app.state.db.save_spotify_auth(
+        access_token="tok_alice",
+        refresh_token="ref_alice",
+        expires_at=time.time() + 3600,
+        scope="playlist-modify-private playlist-modify-public playlist-read-private",
+        user_id="alice",
+        display_name="Alice",
+    )
+
+    # Appareil 1 (PC de Thomas) importe une liste CSV et crée une playlist
+    pc_thomas = TestClient(app)
+    pc_thomas.cookies.set(SESSION_COOKIE_NAME, sign_user_id("thomas"))
+
+    csv_bytes = (
+        "Artiste / Groupe\tTitre Album\tFavori OUI / NON\n"
+        "Daft Punk\tDiscovery\tOUI\n"
+    ).encode("utf-8")
+    mapping = json.dumps(
+        {"artist": "Artiste / Groupe", "album": "Titre Album", "rating": "Favori OUI / NON"}
+    )
+    imp = pc_thomas.post(
+        "/api/library/import",
+        files={"file": ("thomas.csv", csv_bytes, "text/csv")},
+        data={"mapping": mapping, "name": "Favoris Thomas"},
+    )
+    assert imp.status_code == 200
+
+    app.state.db.create_playlist_record(
+        spotify_playlist_id="sp_t1",
+        spotify_url="https://open.spotify.com/playlist/sp_t1",
+        name="Mix Thomas",
+        description="Test",
+        is_public=False,
+        prompt="test",
+        hybrid_mode="auto",
+        discovery_ratio=50,
+        tracks=[],
+        not_found=[],
+        grounding_queries=[],
+        grounding_sources=[],
+        user_id="thomas",
+    )
+
+    # Appareil 2 (Téléphone de Thomas) : nouveau client cookie connecté au même profil
+    phone_thomas = TestClient(app)
+    phone_thomas.cookies.set(SESSION_COOKIE_NAME, sign_user_id("thomas"))
+
+    assert phone_thomas.get("/auth/status").json()["connected"] is True
+    assert len(phone_thomas.get("/api/library").json()["lists"]) == 1
+    assert phone_thomas.get("/api/library").json()["lists"][0]["name"] == "Favoris Thomas"
+    assert len(phone_thomas.get("/api/playlists").json()) == 1
+    assert phone_thomas.get("/api/playlists").json()[0]["name"] == "Mix Thomas"
+
+    # Déconnexion sur le téléphone : ne supprime PAS les données de Thomas ni la session PC
+    phone_thomas.post("/auth/logout")
+    assert len(pc_thomas.get("/api/library").json()["lists"]) == 1
+    assert pc_thomas.get("/auth/status").json()["connected"] is True
+
+    # Appareil 3 (Alice) : profil complètement isolé
+    pc_alice = TestClient(app)
+    pc_alice.cookies.set(SESSION_COOKIE_NAME, sign_user_id("alice"))
+    assert pc_alice.get("/auth/status").json()["connected"] is True
+    assert pc_alice.get("/api/library").json()["lists"] == []
+    assert pc_alice.get("/api/playlists").json() == []
 
 

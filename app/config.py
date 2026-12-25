@@ -41,6 +41,7 @@ class Settings:
     spotify_client_id: str
     spotify_client_secret: str
     spotify_redirect_uri: str
+    session_secret: str
     app_host: str
     app_port: int
     db_path: Path
@@ -72,6 +73,7 @@ def get_settings() -> Settings:
         spotify_redirect_uri=_clean_env(
             "SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback"
         ),
+        session_secret=_clean_env("SESSION_SECRET"),
         app_host=_clean_env("APP_HOST", "127.0.0.1"),
         app_port=int(_clean_env("APP_PORT", "8000") or "8000"),
         db_path=db_path,

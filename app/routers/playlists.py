@@ -19,8 +19,13 @@ from app.services.spotify_service import (
     SpotifyServiceError,
     _normalize_match_text,
 )
+from app.session import get_request_user_id
 
 router = APIRouter(prefix="/api/playlists", tags=["Playlists"])
+
+
+def _effective_user_id(request: Request) -> str:
+    return get_request_user_id(request) or ""
 
 
 def _compute_track_diff(
@@ -75,12 +80,14 @@ def _build_existing_track_cache(
 
 @router.get("", response_model=list[PlaylistSummary])
 async def list_playlists(request: Request) -> list[dict[str, Any]]:
-    return request.app.state.db.list_playlists()
+    uid = _effective_user_id(request)
+    return request.app.state.db.list_playlists(user_id=uid)
 
 
 @router.get("/{playlist_id}", response_model=PlaylistDetail)
 async def get_playlist(playlist_id: int, request: Request) -> dict[str, Any]:
-    playlist = request.app.state.db.get_playlist(playlist_id)
+    uid = _effective_user_id(request)
+    playlist = request.app.state.db.get_playlist(playlist_id, user_id=uid)
     if not playlist:
         raise HTTPException(status_code=404, detail="Playlist introuvable.")
     return playlist
@@ -92,13 +99,14 @@ async def generate_playlist(
     request: Request,
 ) -> dict[str, Any]:
     db = request.app.state.db
-    spotify = SpotifyService(db)
+    uid = _effective_user_id(request)
+    spotify = SpotifyService(db, user_id=uid or "__anonymous__")
     gemini = GeminiService()
 
     # Vérifie que Spotify est connecté et rafraîchit le token si nécessaire avant de consommer Gemini
     await spotify.get_valid_access_token()
 
-    library_tracks = db.get_enabled_library_tracks()
+    library_tracks = db.get_enabled_library_tracks(user_id=uid)
 
     # 1) Appel Gemini + Google Search Grounding (dans un thread pour ne pas bloquer l'event loop)
     ai_result = await asyncio.to_thread(
@@ -144,6 +152,7 @@ async def generate_playlist(
         not_found=not_found,
         grounding_queries=ai_result["grounding_queries"],
         grounding_sources=ai_result["grounding_sources"],
+        user_id=uid,
     )
 
     db.add_chat_message(record_id, "user", payload.prompt)
@@ -159,7 +168,7 @@ async def generate_playlist(
         grounding_sources=ai_result["grounding_sources"],
     )
 
-    playlist = db.get_playlist(record_id)
+    playlist = db.get_playlist(record_id, user_id=uid)
     assert playlist is not None
     return playlist
 
@@ -171,15 +180,16 @@ async def refine_playlist(
     request: Request,
 ) -> dict[str, Any]:
     db = request.app.state.db
-    current = db.get_playlist(playlist_id)
+    uid = _effective_user_id(request)
+    current = db.get_playlist(playlist_id, user_id=uid)
     if not current:
         raise HTTPException(status_code=404, detail="Playlist introuvable.")
 
-    spotify = SpotifyService(db)
+    spotify = SpotifyService(db, user_id=uid or "__anonymous__")
     gemini = GeminiService()
 
     await spotify.get_valid_access_token()
-    library_tracks = db.get_enabled_library_tracks()
+    library_tracks = db.get_enabled_library_tracks(user_id=uid)
 
     # 1) Affinage conversationnel par Gemini (avec Google Search Grounding)
     ai_result = await asyncio.to_thread(
@@ -247,7 +257,7 @@ async def refine_playlist(
             diff={**diff, "mode": "update", "not_found_count": len(not_found)},
             grounding_sources=ai_result["grounding_sources"],
         )
-        updated = db.get_playlist(playlist_id)
+        updated = db.get_playlist(playlist_id, user_id=uid)
         assert updated is not None
         return updated
 
@@ -275,6 +285,7 @@ async def refine_playlist(
         not_found=not_found,
         grounding_queries=merged_queries,
         grounding_sources=merged_sources,
+        user_id=uid,
     )
 
     # Recopie l'historique précédent puis ajoute le nouvel échange
@@ -295,7 +306,7 @@ async def refine_playlist(
         grounding_sources=ai_result["grounding_sources"],
     )
 
-    new_playlist = db.get_playlist(new_record_id)
+    new_playlist = db.get_playlist(new_record_id, user_id=uid)
     assert new_playlist is not None
     return new_playlist
 
@@ -308,7 +319,8 @@ async def remove_single_track(
 ) -> dict[str, Any]:
     """Permet de retirer manuellement un morceau en un clic et de synchroniser Spotify."""
     db = request.app.state.db
-    current = db.get_playlist(playlist_id)
+    uid = _effective_user_id(request)
+    current = db.get_playlist(playlist_id, user_id=uid)
     if not current:
         raise HTTPException(status_code=404, detail="Playlist introuvable.")
 
@@ -320,7 +332,7 @@ async def remove_single_track(
     uris = [t["spotify_uri"] for t in tracks if t.get("spotify_uri")]
 
     if current.get("spotify_playlist_id"):
-        spotify = SpotifyService(db)
+        spotify = SpotifyService(db, user_id=uid or "__anonymous__")
         await spotify.sync_existing_playlist(
             playlist_id=current["spotify_playlist_id"],
             name=current["name"],
@@ -347,14 +359,15 @@ async def remove_single_track(
         diff={"added": [], "removed": [removed_label], "added_count": 0, "removed_count": 1, "kept_count": len(tracks), "mode": "update"},
     )
 
-    updated = db.get_playlist(playlist_id)
+    updated = db.get_playlist(playlist_id, user_id=uid)
     assert updated is not None
     return updated
 
 
 @router.delete("/{playlist_id}")
 async def delete_playlist_history(playlist_id: int, request: Request) -> dict:
-    deleted = request.app.state.db.delete_playlist(playlist_id)
+    uid = _effective_user_id(request)
+    deleted = request.app.state.db.delete_playlist(playlist_id, user_id=uid)
     if not deleted:
         raise HTTPException(status_code=404, detail="Playlist introuvable.")
     return {"deleted": True}

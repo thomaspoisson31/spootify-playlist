@@ -1,4 +1,4 @@
-"""Couche de persistance locale SQLite pour les listes musicales (CSV & Spotify), tokens OAuth et historique."""
+"""Couche de persistance locale SQLite multi-profils (Spotify user_id) pour les listes, tokens OAuth et historique."""
 
 from __future__ import annotations
 
@@ -59,6 +59,7 @@ class Database:
 
                 CREATE TABLE IF NOT EXISTS library_lists (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL DEFAULT '',
                     name TEXT NOT NULL,
                     source_type TEXT NOT NULL DEFAULT 'csv',
                     source_ref TEXT DEFAULT '',
@@ -100,6 +101,18 @@ class Database:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS spotify_accounts (
+                    user_id TEXT PRIMARY KEY,
+                    access_token TEXT NOT NULL,
+                    refresh_token TEXT,
+                    expires_at REAL NOT NULL,
+                    scope TEXT DEFAULT '',
+                    display_name TEXT DEFAULT '',
+                    avatar_url TEXT DEFAULT '',
+                    product TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS oauth_states (
                     state TEXT PRIMARY KEY,
                     created_at REAL NOT NULL
@@ -107,6 +120,7 @@ class Database:
 
                 CREATE TABLE IF NOT EXISTS playlists (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL DEFAULT '',
                     spotify_playlist_id TEXT,
                     spotify_url TEXT,
                     name TEXT NOT NULL,
@@ -138,12 +152,12 @@ class Database:
                 """
             )
 
-            # Migration douce si une base existante n'avait pas encore la colonne list_id
-            cols = {
+            # Migrations douces pour bases existantes
+            track_cols = {
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(library_tracks)").fetchall()
             }
-            if "list_id" not in cols:
+            if "list_id" not in track_cols:
                 conn.execute(
                     "ALTER TABLE library_tracks ADD COLUMN list_id INTEGER REFERENCES library_lists(id) ON DELETE CASCADE"
                 )
@@ -151,7 +165,31 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_library_list ON library_tracks(list_id)"
             )
 
-            # Migre les anciennes entrées orphelines (avant multi-listes) vers une première liste CSV active
+            list_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(library_lists)").fetchall()
+            }
+            if "user_id" not in list_cols:
+                conn.execute(
+                    "ALTER TABLE library_lists ADD COLUMN user_id TEXT NOT NULL DEFAULT ''"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_library_lists_user ON library_lists(user_id)"
+            )
+
+            pl_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(playlists)").fetchall()
+            }
+            if "user_id" not in pl_cols:
+                conn.execute(
+                    "ALTER TABLE playlists ADD COLUMN user_id TEXT NOT NULL DEFAULT ''"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists(user_id)"
+            )
+
+            # Migration des anciennes entrées orphelines (avant multi-listes)
             orphan_count = conn.execute(
                 "SELECT COUNT(*) FROM library_tracks WHERE list_id IS NULL"
             ).fetchone()[0]
@@ -163,8 +201,8 @@ class Database:
                 cur = conn.execute(
                     """
                     INSERT INTO library_lists
-                        (name, source_type, source_ref, enabled, item_count, mapping_json, created_at, updated_at)
-                    VALUES (?, 'csv', ?, 1, ?, ?, ?, ?)
+                        (user_id, name, source_type, source_ref, enabled, item_count, mapping_json, created_at, updated_at)
+                    VALUES ('', ?, 'csv', ?, 1, ?, ?, ?, ?)
                     """,
                     (
                         _clean_list_name(filename),
@@ -181,8 +219,56 @@ class Database:
                     (migrated_list_id,),
                 )
 
+            # Migration de l'ancienne session unique spotify_auth vers spotify_accounts
+            old_auth = conn.execute("SELECT * FROM spotify_auth WHERE id = 1").fetchone()
+            if old_auth and (old_auth["user_id"] or "").strip():
+                uid = old_auth["user_id"].strip()
+                exists = conn.execute(
+                    "SELECT 1 FROM spotify_accounts WHERE user_id = ?", (uid,)
+                ).fetchone()
+                if not exists:
+                    conn.execute(
+                        """
+                        INSERT INTO spotify_accounts
+                            (user_id, access_token, refresh_token, expires_at, scope,
+                             display_name, avatar_url, product, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            uid,
+                            old_auth["access_token"],
+                            old_auth["refresh_token"],
+                            old_auth["expires_at"],
+                            old_auth["scope"] or "",
+                            old_auth["display_name"] or "",
+                            old_auth["avatar_url"] or "",
+                            old_auth["product"] or "",
+                            old_auth["updated_at"],
+                        ),
+                    )
+                # Rattache les anciennes listes/playlists sans propriétaire au compte migré
+                conn.execute(
+                    "UPDATE library_lists SET user_id = ? WHERE user_id = ''", (uid,)
+                )
+                conn.execute(
+                    "UPDATE playlists SET user_id = ? WHERE user_id = ''", (uid,)
+                )
+
+    def claim_unowned_data(self, user_id: str) -> None:
+        """Rattache au profil Spotify qui se connecte les éventuelles données importées avant connexion."""
+        uid = (user_id or "").strip()
+        if not uid:
+            return
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE library_lists SET user_id = ? WHERE user_id = ''", (uid,)
+            )
+            conn.execute(
+                "UPDATE playlists SET user_id = ? WHERE user_id = ''", (uid,)
+            )
+
     # ------------------------------------------------------------------
-    # Multi-listes musicales (CSV + Playlists Spotify)
+    # Multi-listes musicales (CSV + Playlists Spotify), scopées par user_id
     # ------------------------------------------------------------------
 
     def create_library_list(
@@ -196,18 +282,21 @@ class Database:
         image_url: str = "",
         mapping: Optional[dict[str, Optional[str]]] = None,
         enabled: bool = True,
+        user_id: Optional[str] = None,
     ) -> int:
         now = _utc_now()
         clean_name = _clean_list_name(name)
+        uid = (user_id or "").strip()
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO library_lists
-                    (name, source_type, source_ref, spotify_url, image_url,
+                    (user_id, name, source_type, source_ref, spotify_url, image_url,
                      enabled, item_count, mapping_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    uid,
                     clean_name,
                     source_type,
                     source_ref,
@@ -232,12 +321,19 @@ class Database:
         name: Optional[str] = None,
         spotify_url: Optional[str] = None,
         image_url: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> bool:
         now = _utc_now()
         with self.connect() as conn:
-            row = conn.execute(
-                "SELECT id FROM library_lists WHERE id = ?", (list_id,)
-            ).fetchone()
+            if user_id is not None:
+                row = conn.execute(
+                    "SELECT id FROM library_lists WHERE id = ? AND user_id = ?",
+                    (list_id, user_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id FROM library_lists WHERE id = ?", (list_id,)
+                ).fetchone()
             if not row:
                 return False
             conn.execute("DELETE FROM library_tracks WHERE list_id = ?", (list_id,))
@@ -289,22 +385,38 @@ class Database:
         )
 
     def find_spotify_list_by_playlist_id(
-        self, spotify_playlist_id: str
+        self, spotify_playlist_id: str, user_id: Optional[str] = None
     ) -> Optional[dict[str, Any]]:
+        uid = (user_id or "").strip() if user_id is not None else None
         with self.connect() as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM library_lists
-                WHERE source_type = 'spotify_playlist' AND source_ref = ?
-                """,
-                (spotify_playlist_id,),
-            ).fetchone()
+            if uid is not None:
+                row = conn.execute(
+                    """
+                    SELECT * FROM library_lists
+                    WHERE source_type = 'spotify_playlist' AND source_ref = ? AND user_id = ?
+                    """,
+                    (spotify_playlist_id, uid),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT * FROM library_lists
+                    WHERE source_type = 'spotify_playlist' AND source_ref = ?
+                    """,
+                    (spotify_playlist_id,),
+                ).fetchone()
             return dict(row) if row else None
 
-    def list_library_lists(self) -> list[dict[str, Any]]:
+    def list_library_lists(self, user_id: Optional[str] = None) -> list[dict[str, Any]]:
+        where_sql = ""
+        params: list[Any] = []
+        if user_id is not None:
+            where_sql = "WHERE l.user_id = ?"
+            params.append(user_id)
+
         with self.connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     l.*,
                     COUNT(t.id) AS actual_count,
@@ -313,9 +425,11 @@ class Database:
                     SUM(CASE WHEN t.title = '' AND t.album != '' THEN 1 ELSE 0 END) AS album_only_count
                 FROM library_lists l
                 LEFT JOIN library_tracks t ON t.list_id = l.id
+                {where_sql}
                 GROUP BY l.id
                 ORDER BY l.created_at DESC, l.id DESC
-                """
+                """,
+                params,
             ).fetchall()
             result: list[dict[str, Any]] = []
             for r in rows:
@@ -342,8 +456,10 @@ class Database:
                 )
             return result
 
-    def get_library_list(self, list_id: int) -> Optional[dict[str, Any]]:
-        for item in self.list_library_lists():
+    def get_library_list(
+        self, list_id: int, user_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
+        for item in self.list_library_lists(user_id=user_id):
             if item["id"] == list_id:
                 return item
         return None
@@ -354,12 +470,19 @@ class Database:
         *,
         enabled: Optional[bool] = None,
         name: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         now = _utc_now()
         with self.connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM library_lists WHERE id = ?", (list_id,)
-            ).fetchone()
+            if user_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM library_lists WHERE id = ? AND user_id = ?",
+                    (list_id, user_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM library_lists WHERE id = ?", (list_id,)
+                ).fetchone()
             if not row:
                 return None
             new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
@@ -368,11 +491,19 @@ class Database:
                 "UPDATE library_lists SET enabled = ?, name = ?, updated_at = ? WHERE id = ?",
                 (new_enabled, new_name, now, list_id),
             )
-        return self.get_library_list(list_id)
+        return self.get_library_list(list_id, user_id=user_id)
 
-    def delete_library_list(self, list_id: int) -> bool:
+    def delete_library_list(
+        self, list_id: int, user_id: Optional[str] = None
+    ) -> bool:
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM library_lists WHERE id = ?", (list_id,))
+            if user_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM library_lists WHERE id = ? AND user_id = ?",
+                    (list_id, user_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM library_lists WHERE id = ?", (list_id,))
             return cur.rowcount > 0
 
     def save_library(
@@ -381,8 +512,8 @@ class Database:
         mapping: dict[str, Optional[str]],
         tracks: list[dict[str, Any]],
         name: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> int:
-        """Ajoute une nouvelle liste CSV (active par défaut) sans écraser les autres listes."""
         return self.create_library_list(
             name=name or _clean_list_name(filename),
             source_type="csv",
@@ -390,16 +521,20 @@ class Database:
             tracks=tracks,
             mapping=mapping,
             enabled=True,
+            user_id=user_id,
         )
 
-    def clear_library(self) -> None:
+    def clear_library(self, user_id: Optional[str] = None) -> None:
         with self.connect() as conn:
-            conn.execute("DELETE FROM library_tracks")
-            conn.execute("DELETE FROM library_lists")
-            conn.execute("DELETE FROM library_meta")
+            if user_id is not None:
+                conn.execute("DELETE FROM library_lists WHERE user_id = ?", (user_id,))
+            else:
+                conn.execute("DELETE FROM library_tracks")
+                conn.execute("DELETE FROM library_lists")
+                conn.execute("DELETE FROM library_meta")
 
-    def get_library_meta(self) -> Optional[dict[str, Any]]:
-        lists = self.list_library_lists()
+    def get_library_meta(self, user_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+        lists = self.list_library_lists(user_id=user_id)
         if not lists:
             return None
         enabled_lists = [l for l in lists if l["enabled"]]
@@ -412,20 +547,30 @@ class Database:
             "mapping": {},
         }
 
-    def get_all_library_tracks(self, *, enabled_only: bool = False) -> list[dict[str, Any]]:
-        sql = """
+    def get_all_library_tracks(
+        self, *, enabled_only: bool = False, user_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        where_clauses: list[str] = []
+        params: list[Any] = []
+        if user_id is not None:
+            where_clauses.append("l.user_id = ?")
+            params.append(user_id)
+        if enabled_only:
+            where_clauses.append("l.enabled = 1")
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+        sql = f"""
             SELECT
                 t.id, t.list_id, l.name AS list_name, l.source_type AS list_source_type,
                 t.artist, t.title, t.album, t.genre, t.year, t.rating, t.is_favorite, t.tags
             FROM library_tracks t
             JOIN library_lists l ON l.id = t.list_id
+            {where_sql}
+            ORDER BY l.id DESC, t.id ASC
         """
-        if enabled_only:
-            sql += " WHERE l.enabled = 1"
-        sql += " ORDER BY l.id DESC, t.id ASC"
 
         with self.connect() as conn:
-            rows = conn.execute(sql).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             return [
                 {
                     "id": r["id"],
@@ -444,8 +589,10 @@ class Database:
                 for r in rows
             ]
 
-    def get_enabled_library_tracks(self) -> list[dict[str, Any]]:
-        return self.get_all_library_tracks(enabled_only=True)
+    def get_enabled_library_tracks(
+        self, user_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        return self.get_all_library_tracks(enabled_only=True, user_id=user_id)
 
     def search_library_tracks(
         self,
@@ -454,10 +601,15 @@ class Database:
         offset: int = 0,
         list_id: Optional[int] = None,
         enabled_only: bool = False,
+        user_id: Optional[str] = None,
     ) -> tuple[list[dict[str, Any]], int]:
         q = query.strip().lower()
         where_clauses: list[str] = []
         params: list[Any] = []
+
+        if user_id is not None:
+            where_clauses.append("l.user_id = ?")
+            params.append(user_id)
 
         if list_id is not None:
             where_clauses.append("t.list_id = ?")
@@ -522,7 +674,7 @@ class Database:
             )
 
     # ------------------------------------------------------------------
-    # Authentification Spotify & OAuth State
+    # Authentification Spotify multi-comptes & OAuth State
     # ------------------------------------------------------------------
 
     def save_oauth_state(self, state: str) -> None:
@@ -557,11 +709,14 @@ class Database:
         avatar_url: str = "",
         product: str = "",
     ) -> None:
-        existing = self.get_spotify_auth()
+        uid = (user_id or "").strip()
+        existing = self.get_spotify_auth(user_id=uid if uid else None)
+        if not uid and existing:
+            uid = (existing.get("user_id") or "").strip()
+
         effective_refresh = refresh_token or (
             existing.get("refresh_token") if existing else None
         )
-        effective_user_id = user_id or (existing.get("user_id", "") if existing else "")
         effective_name = display_name or (
             existing.get("display_name", "") if existing else ""
         )
@@ -570,8 +725,30 @@ class Database:
         )
         effective_product = product or (existing.get("product", "") if existing else "")
         effective_scope = scope or (existing.get("scope", "") if existing else "")
+        now = _utc_now()
 
         with self.connect() as conn:
+            if uid:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO spotify_accounts
+                        (user_id, access_token, refresh_token, expires_at, scope,
+                         display_name, avatar_url, product, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid,
+                        access_token,
+                        effective_refresh,
+                        expires_at,
+                        effective_scope,
+                        effective_name,
+                        effective_avatar,
+                        effective_product,
+                        now,
+                    ),
+                )
+            # Garde aussi la table legacy à jour pour compatibilité rétroactive
             conn.execute(
                 """
                 INSERT OR REPLACE INTO spotify_auth
@@ -584,27 +761,36 @@ class Database:
                     effective_refresh,
                     expires_at,
                     effective_scope,
-                    effective_user_id,
+                    uid,
                     effective_name,
                     effective_avatar,
                     effective_product,
-                    _utc_now(),
+                    now,
                 ),
             )
 
-    def get_spotify_auth(self) -> Optional[dict[str, Any]]:
+    def get_spotify_auth(self, user_id: Optional[str] = None) -> Optional[dict[str, Any]]:
         with self.connect() as conn:
+            if user_id:
+                row = conn.execute(
+                    "SELECT * FROM spotify_accounts WHERE user_id = ?",
+                    (user_id,),
+                ).fetchone()
+                return dict(row) if row else None
             row = conn.execute("SELECT * FROM spotify_auth WHERE id = 1").fetchone()
-            if not row:
-                return None
-            return dict(row)
+            return dict(row) if row else None
 
-    def clear_spotify_auth(self) -> None:
+    def clear_spotify_auth(self, user_id: Optional[str] = None) -> None:
         with self.connect() as conn:
-            conn.execute("DELETE FROM spotify_auth")
+            if user_id:
+                conn.execute(
+                    "DELETE FROM spotify_accounts WHERE user_id = ?", (user_id,)
+                )
+            else:
+                conn.execute("DELETE FROM spotify_auth")
 
     # ------------------------------------------------------------------
-    # Playlists & Historique de chat
+    # Playlists & Historique de chat, scopés par user_id
     # ------------------------------------------------------------------
 
     def create_playlist_record(
@@ -622,21 +808,24 @@ class Database:
         not_found: list[dict[str, Any]],
         grounding_queries: list[str],
         grounding_sources: list[dict[str, str]],
+        user_id: Optional[str] = None,
     ) -> int:
         now = _utc_now()
+        uid = (user_id or "").strip()
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO playlists (
-                    spotify_playlist_id, spotify_url, name, description, is_public,
+                    user_id, spotify_playlist_id, spotify_url, name, description, is_public,
                     prompt, hybrid_mode, discovery_ratio,
                     tracks_json, not_found_json,
                     grounding_queries_json, grounding_sources_json,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    uid,
                     spotify_playlist_id,
                     spotify_url,
                     name,
@@ -701,11 +890,17 @@ class Database:
                 ),
             )
 
-    def list_playlists(self) -> list[dict[str, Any]]:
+    def list_playlists(self, user_id: Optional[str] = None) -> list[dict[str, Any]]:
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM playlists ORDER BY updated_at DESC, id DESC"
-            ).fetchall()
+            if user_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM playlists WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
+                    (user_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM playlists ORDER BY updated_at DESC, id DESC"
+                ).fetchall()
             result: list[dict[str, Any]] = []
             for r in rows:
                 tracks = json.loads(r["tracks_json"])
@@ -726,11 +921,19 @@ class Database:
                 )
             return result
 
-    def get_playlist(self, playlist_id: int) -> Optional[dict[str, Any]]:
+    def get_playlist(
+        self, playlist_id: int, user_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
         with self.connect() as conn:
-            r = conn.execute(
-                "SELECT * FROM playlists WHERE id = ?", (playlist_id,)
-            ).fetchone()
+            if user_id is not None:
+                r = conn.execute(
+                    "SELECT * FROM playlists WHERE id = ? AND user_id = ?",
+                    (playlist_id, user_id),
+                ).fetchone()
+            else:
+                r = conn.execute(
+                    "SELECT * FROM playlists WHERE id = ?", (playlist_id,)
+                ).fetchone()
             if not r:
                 return None
             msg_rows = conn.execute(
@@ -768,9 +971,17 @@ class Database:
                 "messages": messages,
             }
 
-    def delete_playlist(self, playlist_id: int) -> bool:
+    def delete_playlist(
+        self, playlist_id: int, user_id: Optional[str] = None
+    ) -> bool:
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+            if user_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM playlists WHERE id = ? AND user_id = ?",
+                    (playlist_id, user_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
             return cur.rowcount > 0
 
     def add_chat_message(

@@ -24,6 +24,7 @@ Application web locale permettant de générer et de créer automatiquement des 
   - **Cases à cocher** pour activer ou désactiver chaque liste à la volée dans le contexte envoyé à Gemini (dans l'onglet *Mes listes* comme directement dans le *Studio*).
   - Détection automatique de l'encodage (UTF-8, BOM, Windows-1252, Latin-1) et du séparateur (`TAB`, `,`, `;`, `|`), avec mapping interactif des colonnes.
   - Sauvegarde locale persistante dans `data/spootify.db` + résumé intelligent des artistes favoris/styles pour les grosses bibliothèques.
+  - **Synchronisation multi-appareils par profil Spotify** : vos listes CSV, vos playlists de référence et votre historique de générations/chats sont rattachés à votre `user_id` Spotify via un cookie de session signé (`HttpOnly`, `SameSite=Lax`). Connectez-vous avec le même compte Spotify depuis un autre appareil pour retrouver instantanément tout votre profil (sur Render, ajoutez un *Persistent Disk* avec `SPOOTIFY_DB_PATH=/var/data/spootify.db` pour conserver ces données entre les redéploiements).
 - **Moteur IA Gemini + Google Search Grounding** :
   - Recherche web en temps réel activée pour les requêtes d'actualité (*« dernières sorties de mes artistes préférés »*, *« albums acclamés par la critique »*, etc.), avec affichage des requêtes et sources web consultées.
   - **Mode hybride** : détection automatique selon le prompt **ou** curseur manuel `100 % Bibliothèque ↔ Mix ↔ 100 % Découverte`.
