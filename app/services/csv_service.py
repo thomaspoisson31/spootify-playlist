@@ -17,37 +17,40 @@ class CsvFormatError(ValueError):
 TEMPLATE_HEADERS = [
     "Artiste / Groupe",
     "Titre Album",
-    "Favori OUI / NON",
+    "Favori",
+    "Année de sortie initiale",
+    "Genre (Lvl 1)",
+    "Genre (Lvl 2)",
 ]
 
 TEMPLATE_SAMPLE_ROWS = [
-    ["Daft Punk", "Random Access Memories", "OUI"],
-    ["Daft Punk", "Discovery", "OUI"],
-    ["Tame Impala", "Currents", "OUI"],
-    ["Fred again..", "Actual Life 3", "OUI"],
-    ["Parcels", "Parcels", "NON"],
-    ["L'Impératrice", "Tako Tsubo", "OUI"],
-    ["Frank Ocean", "Blonde", "OUI"],
-    ["Kendrick Lamar", "good kid, m.A.A.d city", "OUI"],
-    ["Orelsan", "Civilisation", "NON"],
-    ["Justice", "Cross", "OUI"],
-    ["Khruangbin", "Mordechai", "OUI"],
-    ["Radiohead", "In Rainbows", "OUI"],
-    ["Arctic Monkeys", "AM", "NON"],
-    ["Rosalía", "MOTOMAMI", "NON"],
-    ["Jamie xx", "In Colour", "OUI"],
-    ["Bad Bunny", "Un Verano Sin Ti", "NON"],
-    ["Billie Eilish", "HIT ME HARD AND SOFT", "OUI"],
-    ["Bonobo", "Migration", "NON"],
-    ["Phoenix", "Wolfgang Amadeus Phoenix", "OUI"],
-    ["SZA", "SOS", "NON"],
-    ["Stromae", "Racine carrée", "NON"],
-    ["Bicep", "Bicep", "OUI"],
-    ["Floating Points", "Cascade", "NON"],
+    ["Daft Punk", "Random Access Memories", "OUI", "2013", "Electronic", "French Touch"],
+    ["Daft Punk", "Discovery", "OUI", "2001", "Electronic", "French Touch"],
+    ["Tame Impala", "Currents", "OUI", "2015", "Rock", "Psychedelic Pop"],
+    ["Fred again..", "Actual Life 3", "OUI", "2022", "Electronic", "UK Garage"],
+    ["Parcels", "Parcels", "NON", "2018", "Pop", "Nu-Disco"],
+    ["L'Impératrice", "Tako Tsubo", "OUI", "2021", "Pop", "French Pop"],
+    ["Frank Ocean", "Blonde", "OUI", "2016", "R&B", "Alternative R&B"],
+    ["Kendrick Lamar", "good kid, m.A.A.d city", "OUI", "2012", "Hip-Hop", "West Coast Rap"],
+    ["Orelsan", "Civilisation", "NON", "2021", "Hip-Hop", "Rap Français"],
+    ["Justice", "Cross", "OUI", "2007", "Electronic", "Electro House"],
+    ["Khruangbin", "Mordechai", "OUI", "2020", "Soul", "Psychedelic Soul"],
+    ["Radiohead", "In Rainbows", "OUI", "2007", "Rock", "Alternative Rock"],
+    ["Arctic Monkeys", "AM", "NON", "2013", "Rock", "Indie Rock"],
+    ["Rosalía", "MOTOMAMI", "NON", "2022", "Pop", "Experimental Pop"],
+    ["Jamie xx", "In Colour", "OUI", "2015", "Electronic", "UK Bass"],
+    ["Bad Bunny", "Un Verano Sin Ti", "NON", "2022", "Latin", "Reggaeton"],
+    ["Billie Eilish", "HIT ME HARD AND SOFT", "OUI", "2024", "Pop", "Alt-Pop"],
+    ["Bonobo", "Migration", "NON", "2017", "Electronic", "Downtempo"],
+    ["Phoenix", "Wolfgang Amadeus Phoenix", "OUI", "2009", "Rock", "Indie Pop"],
+    ["SZA", "SOS", "NON", "2022", "R&B", "Contemporary R&B"],
+    ["Stromae", "Racine carrée", "NON", "2013", "Electronic", "Chanson Electro"],
+    ["Bicep", "Bicep", "OUI", "2017", "Electronic", "Breakbeat"],
+    ["Floating Points", "Cascade", "NON", "2024", "Electronic", "IDM"],
 ]
 
-# IMPORTANT : l'ordre compte — "album" est évalué avant "title" afin que
-# « Titre Album » soit toujours associé à `album` et non à `title`.
+# IMPORTANT : l'ordre compte — "album" est évalué avant "title" et "genre_lvl2" avant "genre"
+# afin d'éviter toute confusion entre « Titre Album »/« Titre » et « Genre (Lvl 2) »/« Genre (Lvl 1) ».
 _FIELD_SYNONYMS: dict[str, list[str]] = {
     "artist": [
         "artiste / groupe",
@@ -101,6 +104,50 @@ _FIELD_SYNONYMS: dict[str, list[str]] = {
         "stars",
         "etoiles",
     ],
+    "year": [
+        "annee de sortie initiale",
+        "annee sortie initiale",
+        "annee de sortie",
+        "initial release year",
+        "original release year",
+        "annee",
+        "year",
+        "date",
+        "release year",
+        "release_year",
+        "release date",
+        "release_date",
+        "sortie",
+    ],
+    "genre_lvl2": [
+        "genre (lvl 2)",
+        "genre lvl 2",
+        "genre lvl2",
+        "genre (level 2)",
+        "genre level 2",
+        "genre 2",
+        "genre2",
+        "subgenre",
+        "sub genre",
+        "sous genre",
+        "sous-genre",
+        "style secondaire",
+    ],
+    "genre": [
+        "genre (lvl 1)",
+        "genre lvl 1",
+        "genre lvl1",
+        "genre (level 1)",
+        "genre level 1",
+        "genre 1",
+        "genre1",
+        "genre",
+        "genres",
+        "style",
+        "styles",
+        "category",
+        "categorie",
+    ],
     "title": [
         "titre morceau",
         "titre du morceau",
@@ -116,24 +163,6 @@ _FIELD_SYNONYMS: dict[str, list[str]] = {
         "title",
         "name",
         "nom",
-    ],
-    "genre": [
-        "genre",
-        "genres",
-        "style",
-        "styles",
-        "category",
-        "categorie",
-    ],
-    "year": [
-        "annee",
-        "year",
-        "date",
-        "release year",
-        "release_year",
-        "release date",
-        "release_date",
-        "sortie",
     ],
     "tags": [
         "tags/ambiance",
@@ -155,7 +184,7 @@ _FIELD_SYNONYMS: dict[str, list[str]] = {
 
 
 def generate_template_csv() -> bytes:
-    """Génère le modèle CSV délimité par tabulation (TAB, UTF-8 BOM) : Artiste / Groupe, Titre Album, Favori OUI / NON."""
+    """Génère le modèle CSV délimité par tabulation (TAB, UTF-8 BOM) à 6 colonnes."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter="\t", quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
     writer.writerow(TEMPLATE_HEADERS)
@@ -238,9 +267,10 @@ def suggest_column_mapping(headers: list[str]) -> dict[str, Optional[str]]:
         "artist": None,
         "album": None,
         "rating": None,
-        "title": None,
-        "genre": None,
         "year": None,
+        "genre": None,
+        "genre_lvl2": None,
+        "title": None,
         "tags": None,
     }
     normalized = [(h, _normalize_header(h)) for h in headers]
@@ -417,6 +447,7 @@ def apply_mapping_to_csv(
                 "title": title,
                 "album": album,
                 "genre": _get(row, "genre"),
+                "genre_lvl2": _get(row, "genre_lvl2"),
                 "year": _extract_year(_get(row, "year")),
                 "rating": rating,
                 "is_favorite": _is_favorite_value(rating),
@@ -444,11 +475,13 @@ def compute_library_stats(tracks: list[dict[str, Any]]) -> dict[str, Any]:
             artist_counter[t["artist"]] += 1
         if t.get("is_favorite"):
             favorites_count += 1
-        if t.get("genre"):
-            for g in re.split(r"[,;/|]+", t["genre"]):
-                g_clean = g.strip()
-                if g_clean:
-                    genre_counter[g_clean] += 1
+        for genre_field in ("genre", "genre_lvl2"):
+            raw_g = t.get(genre_field)
+            if raw_g:
+                for g in re.split(r"[,;/|]+", raw_g):
+                    g_clean = g.strip()
+                    if g_clean:
+                        genre_counter[g_clean] += 1
         if t.get("tags"):
             for tag in re.split(r"[,;/|#]+", t["tags"]):
                 tag_clean = tag.strip().lower()
@@ -491,8 +524,14 @@ def _format_entry_line(t: dict[str, Any], include_list_label: bool = False) -> s
         parts = [f"{t['artist']} — Album « {t['album']} »"]
         meta = []
 
-    if t.get("genre"):
-        meta.append(t["genre"])
+    g1 = (t.get("genre") or "").strip()
+    g2 = (t.get("genre_lvl2") or "").strip()
+    if g1 and g2:
+        meta.append(f"{g1} / {g2}")
+    elif g1:
+        meta.append(g1)
+    elif g2:
+        meta.append(g2)
     if t.get("year"):
         meta.append(t["year"])
     if t.get("is_favorite"):
@@ -580,9 +619,14 @@ def build_library_context_for_prompt(
 
     if has_album_entries:
         lines.append(
-            "- NOTE ALBUMS CSV : pour les entrées de type ALBUM (avec Favori OUI/NON), lorsque tu sélectionnes "
-            "un morceau issu de la bibliothèque (source: \"library\"), choisis un VRAI morceau emblématique ou adapté au prompt "
-            "figurant sur l'un des albums listés (en privilégiant ceux marqués ★Favori), avec le nom exact de l'artiste et du morceau."
+            "- NOTE ALBUMS CSV : pour les entrées de type ALBUM (colonnes optionnelles Favori, Année de sortie initiale, "
+            "Genre Lvl 1 / Lvl 2), lorsque tu sélectionnes un morceau issu de la bibliothèque (source: \"library\"), choisis "
+            "un VRAI morceau emblématique ou adapté au prompt figurant sur l'un des albums listés (en privilégiant ceux marqués ★Favori), "
+            "avec le nom exact de l'artiste et du morceau."
+        )
+        lines.append(
+            "- NOTE ÉCONOMIE DE RECHERCHE : lorsque l'année de sortie initiale et les genres (Lvl 1 / Lvl 2) sont déjà fournis "
+            "dans la liste CSV, appuie-toi directement dessus pour filtrer et affiner la sélection sans lancer de recherche web inutile."
         )
 
     if has_spotify_playlists:
@@ -628,6 +672,7 @@ def build_library_context_for_prompt(
                     t.get("title", ""),
                     t.get("album", ""),
                     t.get("genre", ""),
+                    t.get("genre_lvl2", ""),
                     t.get("year", ""),
                     t.get("tags", ""),
                     t.get("list_name", ""),

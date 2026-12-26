@@ -79,6 +79,7 @@ class Database:
                     title TEXT NOT NULL DEFAULT '',
                     album TEXT DEFAULT '',
                     genre TEXT DEFAULT '',
+                    genre_lvl2 TEXT DEFAULT '',
                     year TEXT DEFAULT '',
                     rating TEXT DEFAULT '',
                     is_favorite INTEGER DEFAULT 0,
@@ -160,6 +161,10 @@ class Database:
             if "list_id" not in track_cols:
                 conn.execute(
                     "ALTER TABLE library_tracks ADD COLUMN list_id INTEGER REFERENCES library_lists(id) ON DELETE CASCADE"
+                )
+            if "genre_lvl2" not in track_cols:
+                conn.execute(
+                    "ALTER TABLE library_tracks ADD COLUMN genre_lvl2 TEXT DEFAULT ''"
                 )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_library_list ON library_tracks(list_id)"
@@ -365,8 +370,8 @@ class Database:
         conn.executemany(
             """
             INSERT INTO library_tracks
-                (list_id, artist, title, album, genre, year, rating, is_favorite, tags)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (list_id, artist, title, album, genre, genre_lvl2, year, rating, is_favorite, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
@@ -375,6 +380,7 @@ class Database:
                     t.get("title", ""),
                     t.get("album", ""),
                     t.get("genre", ""),
+                    t.get("genre_lvl2", ""),
                     t.get("year", ""),
                     t.get("rating", ""),
                     1 if t.get("is_favorite") else 0,
@@ -562,7 +568,7 @@ class Database:
         sql = f"""
             SELECT
                 t.id, t.list_id, l.name AS list_name, l.source_type AS list_source_type,
-                t.artist, t.title, t.album, t.genre, t.year, t.rating, t.is_favorite, t.tags
+                t.artist, t.title, t.album, t.genre, t.genre_lvl2, t.year, t.rating, t.is_favorite, t.tags
             FROM library_tracks t
             JOIN library_lists l ON l.id = t.list_id
             {where_sql}
@@ -581,6 +587,7 @@ class Database:
                     "title": r["title"] or "",
                     "album": r["album"] or "",
                     "genre": r["genre"] or "",
+                    "genre_lvl2": r["genre_lvl2"] or "",
                     "year": r["year"] or "",
                     "rating": r["rating"] or "",
                     "is_favorite": bool(r["is_favorite"]),
@@ -621,9 +628,10 @@ class Database:
             like = f"%{q}%"
             where_clauses.append(
                 "(LOWER(t.artist) LIKE ? OR LOWER(t.title) LIKE ? OR LOWER(t.album) LIKE ? "
-                "OR LOWER(t.genre) LIKE ? OR LOWER(t.tags) LIKE ? OR LOWER(l.name) LIKE ?)"
+                "OR LOWER(t.genre) LIKE ? OR LOWER(t.genre_lvl2) LIKE ? "
+                "OR LOWER(t.tags) LIKE ? OR LOWER(l.name) LIKE ?)"
             )
-            params.extend([like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -642,7 +650,7 @@ class Database:
                 f"""
                 SELECT
                     t.id, t.list_id, l.name AS list_name, l.source_type AS list_source_type,
-                    t.artist, t.title, t.album, t.genre, t.year, t.rating, t.is_favorite, t.tags
+                    t.artist, t.title, t.album, t.genre, t.genre_lvl2, t.year, t.rating, t.is_favorite, t.tags
                 FROM library_tracks t
                 JOIN library_lists l ON l.id = t.list_id
                 {where_sql}
@@ -663,6 +671,7 @@ class Database:
                         "title": r["title"] or "",
                         "album": r["album"] or "",
                         "genre": r["genre"] or "",
+                        "genre_lvl2": r["genre_lvl2"] or "",
                         "year": r["year"] or "",
                         "rating": r["rating"] or "",
                         "is_favorite": bool(r["is_favorite"]),

@@ -9,10 +9,11 @@ from pydantic import BaseModel, Field, model_validator
 class ColumnMapping(BaseModel):
     artist: str = Field(..., min_length=1, description="Nom de la colonne Artiste / Groupe")
     album: Optional[str] = Field(default=None, description="Nom de la colonne Titre Album")
-    rating: Optional[str] = Field(default=None, description="Nom de la colonne Favori OUI / NON")
+    rating: Optional[str] = Field(default=None, description="Nom de la colonne Favori (optionnel)")
+    year: Optional[str] = Field(default=None, description="Nom de la colonne Année de sortie initiale (optionnel)")
+    genre: Optional[str] = Field(default=None, description="Nom de la colonne Genre (Lvl 1) (optionnel)")
+    genre_lvl2: Optional[str] = Field(default=None, description="Nom de la colonne Genre (Lvl 2) (optionnel)")
     title: Optional[str] = Field(default=None, description="Nom de la colonne Titre de morceau (optionnel)")
-    genre: Optional[str] = None
-    year: Optional[str] = None
     tags: Optional[str] = None
 
     @model_validator(mode="after")
@@ -43,6 +44,7 @@ class LibraryTrack(BaseModel):
     title: str = ""
     album: str = ""
     genre: str = ""
+    genre_lvl2: str = ""
     year: str = ""
     rating: str = ""
     is_favorite: bool = False

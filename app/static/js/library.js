@@ -10,10 +10,11 @@ import { api } from "./api.js";
 const MAPPING_FIELDS = [
   { key: "artist", label: "Artiste / Groupe", required: true },
   { key: "album", label: "Titre Album", required: false },
-  { key: "rating", label: "Favori OUI / NON", required: false },
+  { key: "rating", label: "Favori (optionnel)", required: false },
+  { key: "year", label: "Année de sortie initiale (optionnel)", required: false },
+  { key: "genre", label: "Genre (Lvl 1) (optionnel)", required: false },
+  { key: "genre_lvl2", label: "Genre (Lvl 2) (optionnel)", required: false },
   { key: "title", label: "Titre morceau (optionnel)", required: false },
-  { key: "genre", label: "Genre (optionnel)", required: false },
-  { key: "year", label: "Année (optionnel)", required: false },
   { key: "tags", label: "Tags / Ambiance (optionnel)", required: false },
 ];
 
@@ -235,6 +236,7 @@ export function initLibraryModule({
     const tracks = data.tracks || [];
     const hasTitles = tracks.some((t) => Boolean(t.title));
     const hasGenres = tracks.some((t) => Boolean(t.genre));
+    const hasGenresLvl2 = tracks.some((t) => Boolean(t.genre_lvl2));
     const hasYears = tracks.some((t) => Boolean(t.year));
     const hasTags = tracks.some((t) => Boolean(t.tags));
     const hasFavorites = tracks.some((t) => Boolean(t.rating || t.is_favorite));
@@ -313,9 +315,10 @@ export function initLibraryModule({
     const columns = [{ key: "artist", label: "Artiste / Groupe" }];
     if (hasTitles) columns.push({ key: "title", label: "Titre" });
     columns.push({ key: "album", label: "Titre Album" });
-    if (hasFavorites || isAlbumMode) columns.push({ key: "favorite", label: "Favori OUI / NON" });
-    if (hasGenres) columns.push({ key: "genre", label: "Genre" });
+    if (hasFavorites) columns.push({ key: "favorite", label: "Favori" });
     if (hasYears) columns.push({ key: "year", label: "Année" });
+    if (hasGenres) columns.push({ key: "genre", label: "Genre (Lvl 1)" });
+    if (hasGenresLvl2) columns.push({ key: "genre_lvl2", label: "Genre (Lvl 2)" });
     if (hasTags) columns.push({ key: "tags", label: "Tags" });
     if (showListColumn) columns.push({ key: "list_name", label: "Liste" });
 

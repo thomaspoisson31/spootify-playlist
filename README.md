@@ -19,7 +19,7 @@ Application web locale permettant de générer et de créer automatiquement des 
 ## Fonctionnalités principales
 
 - **Gestion multi-listes (CSV & Playlists Spotify)** :
-  - Téléchargement d'un modèle CSV délimité par tabulation (`TAB`) prêt pour Excel (`Artiste / Groupe`, `Titre Album`, `Favori OUI / NON`).
+  - Téléchargement d'un modèle CSV délimité par tabulation (`TAB`) prêt pour Excel (`Artiste / Groupe`, `Titre Album`, puis colonnes optionnelles : `Favori`, `Année de sortie initiale`, `Genre (Lvl 1)`, `Genre (Lvl 2)`).
   - Importez **plusieurs listes d'albums CSV** et/ou **des playlists de votre profil Spotify** (`playlist-read-private`, `playlist-read-collaborative`).
   - **Cases à cocher** pour activer ou désactiver chaque liste à la volée dans le contexte envoyé à Gemini (dans l'onglet *Mes listes* comme directement dans le *Studio*).
   - Détection automatique de l'encodage (UTF-8, BOM, Windows-1252, Latin-1) et du séparateur (`TAB`, `,`, `;`, `|`), avec mapping interactif des colonnes.

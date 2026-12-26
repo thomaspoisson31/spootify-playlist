@@ -12,16 +12,26 @@ from app.services.csv_service import (
 )
 
 
-def test_template_csv_has_exact_three_columns_and_auto_maps():
+def test_template_csv_has_exact_six_columns_and_auto_maps():
     raw = generate_template_csv()
     preview = preview_csv("modele.csv", raw)
 
     assert preview["delimiter"] == "\t"
-    assert preview["headers"] == ["Artiste / Groupe", "Titre Album", "Favori OUI / NON"]
+    assert preview["headers"] == [
+        "Artiste / Groupe",
+        "Titre Album",
+        "Favori",
+        "Année de sortie initiale",
+        "Genre (Lvl 1)",
+        "Genre (Lvl 2)",
+    ]
     assert preview["total_rows"] >= 20
     assert preview["suggested_mapping"]["artist"] == "Artiste / Groupe"
     assert preview["suggested_mapping"]["album"] == "Titre Album"
-    assert preview["suggested_mapping"]["rating"] == "Favori OUI / NON"
+    assert preview["suggested_mapping"]["rating"] == "Favori"
+    assert preview["suggested_mapping"]["year"] == "Année de sortie initiale"
+    assert preview["suggested_mapping"]["genre"] == "Genre (Lvl 1)"
+    assert preview["suggested_mapping"]["genre_lvl2"] == "Genre (Lvl 2)"
     assert preview["suggested_mapping"]["title"] is None
 
     entries = apply_mapping_to_csv(raw, preview["suggested_mapping"])
@@ -29,13 +39,42 @@ def test_template_csv_has_exact_three_columns_and_auto_maps():
     assert entries[0]["artist"] == "Daft Punk"
     assert entries[0]["album"] == "Random Access Memories"
     assert entries[0]["is_favorite"] is True
+    assert entries[0]["year"] == "2013"
+    assert entries[0]["genre"] == "Electronic"
+    assert entries[0]["genre_lvl2"] == "French Touch"
     assert any(e["album"] == "good kid, m.A.A.d city" for e in entries)
     assert any(e["is_favorite"] is False for e in entries)
 
     context = build_library_context_for_prompt(entries, "Meilleurs morceaux de mes albums favoris")
     assert "ALBUMS" in context
     assert "Random Access Memories" in context
+    assert "Electronic / French Touch" in context
+    assert "2013" in context
     assert "★Favori (OUI)" in context
+    assert "NOTE ÉCONOMIE DE RECHERCHE" in context
+
+
+def test_minimal_two_column_csv_works_without_optional_columns():
+    tsv = (
+        "Artiste / Groupe\tTitre Album\n"
+        "Radiohead\tIn Rainbows\n"
+        "Daft Punk\tDiscovery\n"
+    ).encode("utf-8")
+
+    preview = preview_csv("minimal.csv", tsv)
+    assert preview["suggested_mapping"]["artist"] == "Artiste / Groupe"
+    assert preview["suggested_mapping"]["album"] == "Titre Album"
+    assert preview["suggested_mapping"]["rating"] is None
+    assert preview["suggested_mapping"]["year"] is None
+    assert preview["suggested_mapping"]["genre"] is None
+    assert preview["suggested_mapping"]["genre_lvl2"] is None
+
+    entries = apply_mapping_to_csv(tsv, preview["suggested_mapping"])
+    assert len(entries) == 2
+    assert entries[0]["is_favorite"] is False
+    assert entries[0]["genre"] == ""
+    assert entries[0]["genre_lvl2"] == ""
+    assert entries[0]["year"] == ""
 
 
 def test_tab_delimiter_wins_even_when_album_titles_contain_many_commas():

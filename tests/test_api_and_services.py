@@ -79,10 +79,10 @@ def test_end_to_end_api_flow_with_mocked_gemini_and_spotify(tmp_path, monkeypatc
     app = create_app(db_path=tmp_path / "test.db")
     client = TestClient(app)
 
-    # 1) Téléchargement du modèle CSV (délimité par TAB)
+    # 1) Téléchargement du modèle CSV (6 colonnes, délimité par TAB)
     tpl_resp = client.get("/api/library/template")
     assert tpl_resp.status_code == 200
-    assert "Artiste / Groupe\tTitre Album\tFavori OUI / NON" in tpl_resp.text
+    assert "Artiste / Groupe\tTitre Album\tFavori\tAnnée de sortie initiale\tGenre (Lvl 1)\tGenre (Lvl 2)" in tpl_resp.text
 
     # 2) Preview + Import CSV
     raw_csv = generate_template_csv()
